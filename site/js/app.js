@@ -5,9 +5,12 @@ import { icon, iconeCategoria } from './icons.js';
 import { anelProgresso, graficoBarras, graficoRosca } from './charts.js';
 
 const APK_URL = 'https://github.com/JacksonSantin/contas-app-web/releases/latest/download/ContasApp-release.apk';
+const API_URL = 'https://contas.jackson-santin.dev.br/api';
 const STORAGE_KEY = 'minhas-contas-web-v1';
-const APP_VERSION = '1.0.0';
-const APK_VERSION = '1.1.0';
+const AUTH_KEY = 'minhas-contas-web-auth-v1';
+const SYNC_META_KEY = 'minhas-contas-web-sync-v1';
+const APP_VERSION = '1.1.0';
+const APK_VERSION = '1.2.0';
 
 const TABS = [
   { rota: 'home', href: '#/home', titulo: 'Início', icone: 'home' },
@@ -34,15 +37,62 @@ function carregarEstado() {
   }
 }
 
-function salvarEstado() {
+function snapshotDados(origem) {
+  const contas = (origem.contas || []).map((c) => ({
+    id: c.id, nome: c.nome, categoria: c.categoria, tipo: c.tipo,
+    valorParcela: c.valorParcela, numeroParcelas: c.numeroParcelas,
+    diaVencimento: c.diaVencimento, dataInicio: c.dataInicio,
+    lembreteDiasAntes: c.lembreteDiasAntes, observacao: c.observacao,
+    cor: c.cor, ativa: c.ativa
+  })).sort((a, b) => a.id - b.id);
+  const parcelas = (origem.parcelas || []).map((p) => ({
+    id: p.id, contaId: p.contaId, numero: p.numero, vencimento: p.vencimento,
+    valor: p.valor, pago: p.pago, dataPagamento: p.dataPagamento ?? null,
+    valorPago: p.valorPago ?? null
+  })).sort((a, b) => a.id - b.id);
+  return { contas, parcelas };
+}
+
+function serializarDados(origem) {
+  return JSON.stringify(snapshotDados(origem));
+}
+
+function estadosIguais(a, b) {
+  return serializarDados(a) === serializarDados(b);
+}
+
+function snapshotLocal() {
+  return JSON.parse(core.exportarBackup(state));
+}
+
+function carregarJsonStorage(chave) {
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    const raw = localStorage.getItem(chave);
+    return raw ? JSON.parse(raw) : null;
   } catch {
-    /* sem armazenamento disponível (modo privado etc.) */
+    return null;
   }
 }
 
 let state = carregarEstado();
+let auth = (() => {
+  const a = carregarJsonStorage(AUTH_KEY);
+  return a && typeof a.token === 'string' && typeof a.email === 'string' ? { token: a.token, email: a.email } : null;
+})();
+let syncMeta = (() => {
+  const m = carregarJsonStorage(SYNC_META_KEY);
+  if (!m || typeof m.email !== 'string' || !Number.isSafeInteger(Number(m.revision)) || !m.base || typeof m.base !== 'object') return null;
+  return { email: m.email, revision: Number(m.revision), base: m.base };
+})();
+let ultimoDadosJson = serializarDados(state);
+let localVersion = 0;
+let syncEmAndamento = false;
+let syncPendente = false;
+let syncDebounceTimer = null;
+let syncUltimoErro = '';
+let syncFormModo = 'entrar';
+let syncFormOcupado = false;
+
 const ui = { mes: core.anoMesAtual() };
 let rotaChaveAtual = null;
 let rotaChaveAnterior = null;
@@ -103,6 +153,252 @@ window.addEventListener('appinstalled', () => {
   snackbar('App instalado na web');
   render();
 });
+
+function salvarEstado(opcoes = {}) {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+  } catch {
+    /* sem armazenamento disponível (modo privado etc.) */
+  }
+  const dadosJson = serializarDados(state);
+  const mudouDados = dadosJson !== ultimoDadosJson;
+  ultimoDadosJson = dadosJson;
+  if (mudouDados && !opcoes.remoto) {
+    localVersion += 1;
+    agendarSync();
+  }
+}
+
+// ---------- Conta e sincronização (API em contas.jackson-santin.dev.br/api) ----------
+
+function salvarAuth() {
+  try {
+    if (auth) localStorage.setItem(AUTH_KEY, JSON.stringify(auth));
+    else localStorage.removeItem(AUTH_KEY);
+  } catch { /* armazenamento indisponível */ }
+}
+
+function salvarSyncMeta(meta) {
+  syncMeta = { email: meta.email, revision: meta.revision, base: meta.base };
+  try {
+    localStorage.setItem(SYNC_META_KEY, JSON.stringify(syncMeta));
+  } catch {
+    /* se não couber, a próxima sincronização faz uma mesclagem segura */
+  }
+}
+
+async function apiFetch(caminho, { method = 'GET', token = auth?.token, body } = {}) {
+  const headers = {};
+  if (token) headers.Authorization = `Bearer ${token}`;
+  if (body !== undefined) headers['Content-Type'] = 'application/json';
+  let resp;
+  try {
+    resp = await fetch(`${API_URL}${caminho}`, {
+      method,
+      headers,
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+      cache: 'no-store'
+    });
+  } catch {
+    return { ok: false, status: 0, dados: null, erro: 'Sem conexão com a internet.' };
+  }
+  let dados = null;
+  try { dados = await resp.json(); } catch { /* resposta sem JSON */ }
+  return {
+    ok: resp.ok,
+    status: resp.status,
+    dados,
+    erro: (dados && dados.error) || `Erro ${resp.status}`
+  };
+}
+
+function statusSyncInfo() {
+  if (!auth || !auth.token) return { texto: 'Sincronização desligada', estado: 'off' };
+  if (syncEmAndamento) return { texto: 'Sincronizando…', estado: 'syncing' };
+  if (syncUltimoErro) return { texto: syncUltimoErro, estado: 'erro' };
+  if (syncMeta && syncMeta.email === auth.email) {
+    if (!estadosIguais(snapshotLocal(), syncMeta.base)) {
+      return { texto: 'Alterações aguardando sincronização', estado: 'syncing' };
+    }
+    return { texto: `Sincronizado • revisão ${syncMeta.revision}`, estado: 'ok' };
+  }
+  return { texto: 'Conectado • aguardando sincronização', estado: 'off' };
+}
+
+function atualizarUiSync() {
+  const info = statusSyncInfo();
+  document.querySelectorAll('[data-sync-status]').forEach((el) => {
+    el.textContent = info.texto;
+    el.dataset.estado = info.estado;
+  });
+  document.querySelectorAll('[data-sync-agora]').forEach((btn) => {
+    btn.disabled = syncEmAndamento;
+  });
+}
+
+function agendarSync(atraso = 600) {
+  if (!auth || !auth.token) return;
+  clearTimeout(syncDebounceTimer);
+  syncDebounceTimer = setTimeout(() => { sincronizar(); }, atraso);
+}
+
+function aplicarEstadoRemoto(estadoRemoto) {
+  try {
+    core.importarBackupJson(state, JSON.stringify(estadoRemoto));
+  } catch {
+    return false;
+  }
+  ultimoDadosJson = serializarDados(state);
+  try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch { /* sem armazenamento */ }
+  render();
+  return true;
+}
+
+function tratarSessaoExpirada(tokenUsado) {
+  if (auth && auth.token === tokenUsado) {
+    auth = null;
+    syncFormModo = 'entrar';
+    salvarAuth();
+    snackbar('Sessão expirada. Entre novamente para sincronizar.');
+    if (parseRota().nome === 'ajustes') render();
+  }
+  return 'Sessão expirada. Entre novamente.';
+}
+
+async function sincronizar() {
+  if (!auth || !auth.token) return false;
+  if (syncEmAndamento) { syncPendente = true; return false; }
+  syncEmAndamento = true;
+  syncUltimoErro = '';
+  const tokenUsado = auth.token;
+  const emailUsado = auth.email;
+  const versao = localVersion;
+  atualizarUiSync();
+  let sucesso = false;
+  try {
+    const got = await apiFetch('/sync', { token: tokenUsado });
+    if (!got.ok) {
+      syncUltimoErro = got.status === 401 ? tratarSessaoExpirada(tokenUsado) : got.erro;
+    } else if (localVersion !== versao) {
+      syncPendente = true;
+      sucesso = true;
+    } else {
+      const serverRev = got.dados.revision;
+      const serverState = got.dados.state;
+      const meta = syncMeta && syncMeta.email === emailUsado && Number.isSafeInteger(syncMeta.revision) && syncMeta.base
+        ? syncMeta
+        : null;
+      const localSnap = snapshotLocal();
+      const localVazio = state.contas.length === 0 && state.parcelas.length === 0;
+      const localIgualBase = !!meta && estadosIguais(localSnap, meta.base);
+
+      if (localVazio && (!meta || localIgualBase)) {
+        // Navegador novo (ou vazio): adota o estado da nuvem.
+        if (!estadosIguais(localSnap, serverState)) aplicarEstadoRemoto(serverState);
+        salvarSyncMeta({ email: emailUsado, revision: serverRev, base: snapshotLocal() });
+        sucesso = true;
+      } else if (meta && localIgualBase) {
+        // Nada mudou localmente: se a nuvem mudou, baixa.
+        if (serverRev !== meta.revision || !estadosIguais(meta.base, serverState)) {
+          if (!estadosIguais(localSnap, serverState)) aplicarEstadoRemoto(serverState);
+          salvarSyncMeta({ email: emailUsado, revision: serverRev, base: snapshotLocal() });
+        }
+        sucesso = true;
+      } else {
+        let resolvido = false;
+        if (meta && meta.revision === serverRev) {
+          const put = await apiFetch('/sync', {
+            method: 'PUT',
+            token: tokenUsado,
+            body: { revision: serverRev, state: localSnap }
+          });
+          if (put.ok) {
+            resolvido = true;
+            if (localVersion !== versao) {
+              syncPendente = true;
+            } else {
+              if (!estadosIguais(localSnap, put.dados.state)) aplicarEstadoRemoto(put.dados.state);
+              salvarSyncMeta({ email: emailUsado, revision: put.dados.revision, base: snapshotLocal() });
+            }
+            sucesso = true;
+          } else if (put.status === 401) {
+            syncUltimoErro = tratarSessaoExpirada(tokenUsado);
+          } else if (put.status !== 409) {
+            syncUltimoErro = put.erro || 'Não foi possível sincronizar.';
+          }
+        }
+        if (!resolvido && !syncUltimoErro && auth && auth.token === tokenUsado) {
+          // Primeira vinculação, alterações antigas ou conflito: o servidor mescla.
+          const merge = await apiFetch('/sync/merge', {
+            method: 'POST',
+            token: tokenUsado,
+            body: { state: localSnap, base: meta ? meta.base : null }
+          });
+          if (!merge.ok) {
+            syncUltimoErro = merge.status === 401 ? tratarSessaoExpirada(tokenUsado) : (merge.erro || 'Não foi possível sincronizar.');
+          } else if (localVersion !== versao) {
+            syncPendente = true;
+            sucesso = true;
+          } else {
+            aplicarEstadoRemoto(merge.dados.state);
+            salvarSyncMeta({ email: emailUsado, revision: merge.dados.revision, base: snapshotLocal() });
+            sucesso = true;
+          }
+        }
+      }
+    }
+  } catch {
+    syncUltimoErro = 'Falha ao sincronizar. Tente novamente.';
+  } finally {
+    syncEmAndamento = false;
+    atualizarUiSync();
+    if (syncPendente) {
+      syncPendente = false;
+      agendarSync(300);
+    }
+  }
+  return sucesso;
+}
+
+async function autenticar(modo, email, senha) {
+  const snap = snapshotLocal();
+  const res = modo === 'criar'
+    ? await apiFetch('/auth/register', { method: 'POST', body: { email, senha, state: snap } })
+    : await apiFetch('/auth/login', { method: 'POST', body: { email, senha } });
+  if (!res.ok) return { ok: false, erro: res.erro || 'Não foi possível entrar.' };
+
+  auth = { token: res.dados.token, email: res.dados.user.email };
+  salvarAuth();
+  syncUltimoErro = '';
+
+  if (modo === 'criar') {
+    if (res.dados.state && typeof res.dados.state === 'object' && !estadosIguais(snap, res.dados.state)) {
+      aplicarEstadoRemoto(res.dados.state);
+    }
+    salvarSyncMeta({ email: auth.email, revision: Number(res.dados.revision) || 0, base: snapshotLocal() });
+    snackbar('Conta criada e sincronização ativada');
+    render();
+    return { ok: true };
+  }
+
+  const ok = await sincronizar();
+  snackbar(ok
+    ? 'Login realizado • dados sincronizados'
+    : `Login realizado, mas não sincronizou agora: ${syncUltimoErro || 'tente novamente'}`);
+  render();
+  return { ok: true };
+}
+
+function sairDaConta() {
+  const token = auth?.token;
+  auth = null;
+  syncFormModo = 'entrar';
+  salvarAuth();
+  syncUltimoErro = '';
+  if (token) apiFetch('/auth/logout', { method: 'POST', token }).catch(() => {});
+  snackbar('Você saiu da conta. Os dados continuam neste aparelho.');
+  render();
+}
 
 function aplicarTema() {
   const tema = state.prefs.tema;
@@ -721,6 +1017,50 @@ function viewGraficos() {
 
 // ---------- Ajustes ----------
 
+function cardSyncHtml() {
+  if (auth && auth.token) {
+    const info = statusSyncInfo();
+    return `<section class="card sync-card">
+      <div class="settings-head">${icon('cloud', 24)}<div>
+        <div class="settings-title">Conta e sincronização</div>
+        <div class="settings-desc">Conectado como <strong>${esc(auth.email)}</strong></div>
+      </div></div>
+      <div class="sync-status" data-sync-status data-estado="${info.estado}">${esc(info.texto)}</div>
+      <div class="settings-desc" style="margin-top:8px">Contas e parcelas são sincronizadas automaticamente com o app Android e com outros navegadores usando a mesma conta.</div>
+      <div class="settings-body grid-2">
+        <button type="button" class="btn" data-sync-agora${syncEmAndamento ? ' disabled' : ''}>${icon('refresh', 18)} Sincronizar</button>
+        <button type="button" class="btn outline" data-sair>${icon('logout', 18)} Sair</button>
+      </div>
+    </section>`;
+  }
+  const modo = syncFormModo;
+  return `<section class="card sync-card">
+    <div class="settings-head">${icon('cloud', 24)}<div>
+      <div class="settings-title">Conta e sincronização</div>
+      <div class="settings-desc">Entre com e-mail e senha para sincronizar automaticamente entre este site e o app Android.</div>
+    </div></div>
+    <div class="segmented" style="margin-top:12px" role="group" aria-label="Acesso">
+      <button type="button" class="seg-btn${modo === 'entrar' ? ' sel' : ''}" data-auth-modo="entrar" aria-pressed="${modo === 'entrar'}">Entrar</button>
+      <button type="button" class="seg-btn${modo === 'criar' ? ' sel' : ''}" data-auth-modo="criar" aria-pressed="${modo === 'criar'}">Criar conta</button>
+    </div>
+    <form id="form-auth" class="form-stack" style="margin-top:12px" novalidate>
+      <div class="field">
+        <label class="field-label" for="auth-email">E-mail</label>
+        <input id="auth-email" class="input" type="email" autocomplete="email" placeholder="voce@exemplo.com" maxlength="254">
+      </div>
+      <div class="field">
+        <label class="field-label" for="auth-senha">Senha</label>
+        <input id="auth-senha" class="input" type="password" autocomplete="${modo === 'criar' ? 'new-password' : 'current-password'}" placeholder="${modo === 'criar' ? 'Mínimo de 8 caracteres' : 'Sua senha'}" maxlength="200">
+      </div>
+      <div class="help-text">${modo === 'criar'
+        ? 'Os dados já cadastrados neste navegador serão enviados para sua nova conta.'
+        : 'Seus dados atuais serão combinados com os dados salvos na sua conta.'}</div>
+      <div class="error-text hidden" id="auth-erro" role="alert"></div>
+      <button type="submit" class="btn full" id="auth-submit">${modo === 'criar' ? 'Criar conta e sincronizar' : 'Entrar e sincronizar'}</button>
+    </form>
+  </section>`;
+}
+
 function viewAjustes() {
   const prefs = state.prefs;
   const notifSuportada = 'Notification' in window;
@@ -729,6 +1069,8 @@ function viewAjustes() {
 
   return `<div class="stack" style="padding-top:4px">
     <h1 style="font-size:24px;font-weight:750;letter-spacing:-.01em">Ajustes</h1>
+
+    ${cardSyncHtml()}
 
     <section class="card">
       <div class="settings-head">${icon('backup', 24)}<div>
@@ -768,7 +1110,7 @@ function viewAjustes() {
         <div class="settings-title">Aplicativo Android (APK)</div>
         <div class="settings-desc">Versão ${APK_VERSION} • Android 8.0 ou superior • dados salvos no aparelho</div>
       </div></div>
-      <div class="settings-desc" style="margin-top:8px">Use a mesma conta no celular. O backup JSON é compatível entre o site e o APK: exporte em um e restaure no outro.</div>
+      <div class="settings-desc" style="margin-top:8px">Use a mesma conta no celular: o que você cadastrar no site ou no APK aparece no outro automaticamente. O backup JSON também continua compatível entre os dois.</div>
       <a class="btn full" style="margin-top:12px" href="${APK_URL}" target="_blank" rel="noopener">${icon('download', 18)} Baixar APK</a>
     </section>
 
@@ -789,7 +1131,7 @@ function viewAjustes() {
 
     <section class="card">
       <div class="settings-title">Minhas Contas</div>
-      <div class="settings-desc" style="margin-top:4px">Versão web ${APP_VERSION} • dados salvos apenas neste navegador<br>Compatível com o app Android ${APK_VERSION}</div>
+      <div class="settings-desc" style="margin-top:4px">Versão web ${APP_VERSION} • dados salvos neste navegador${auth && auth.token ? ' e sincronizados na sua conta' : ''}<br>Compatível com o app Android ${APK_VERSION}</div>
     </section>
   </div>`;
 }
@@ -1018,6 +1360,63 @@ function bindView(rota) {
   }
 
   if (rota.nome === 'ajustes') {
+    view.querySelectorAll('[data-auth-modo]').forEach((btn) => btn.addEventListener('click', () => {
+      if (syncFormOcupado || btn.dataset.authModo === syncFormModo) return;
+      const emailAtual = document.getElementById('auth-email')?.value || '';
+      syncFormModo = btn.dataset.authModo;
+      render();
+      const emailInput = document.getElementById('auth-email');
+      if (emailInput && emailAtual) emailInput.value = emailAtual;
+    }));
+
+    const formAuth = document.getElementById('form-auth');
+    if (formAuth) {
+      formAuth.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const erroEl = document.getElementById('auth-erro');
+        const btn = document.getElementById('auth-submit');
+        const mostrarErro = (msg) => {
+          erroEl.textContent = msg;
+          erroEl.classList.remove('hidden');
+        };
+        if (syncFormOcupado) return;
+        const email = document.getElementById('auth-email').value.trim().toLowerCase();
+        const senha = document.getElementById('auth-senha').value;
+        erroEl.textContent = '';
+        erroEl.classList.add('hidden');
+        if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return mostrarErro('Informe um e-mail válido.');
+        if (senha.length < 8) return mostrarErro('A senha precisa ter pelo menos 8 caracteres.');
+        syncFormOcupado = true;
+        const textoOriginal = btn.textContent;
+        btn.disabled = true;
+        btn.textContent = syncFormModo === 'criar' ? 'Criando conta…' : 'Entrando…';
+        try {
+          const res = await autenticar(syncFormModo, email, senha);
+          if (!res.ok) {
+            mostrarErro(res.erro);
+            btn.disabled = false;
+            btn.textContent = textoOriginal;
+          }
+        } catch {
+          mostrarErro('Não foi possível conectar. Tente novamente.');
+          btn.disabled = false;
+          btn.textContent = textoOriginal;
+        } finally {
+          syncFormOcupado = false;
+        }
+      });
+    }
+
+    const btnSyncAgora = view.querySelector('[data-sync-agora]');
+    if (btnSyncAgora) btnSyncAgora.addEventListener('click', async () => {
+      const ok = await sincronizar();
+      snackbar(ok ? 'Dados sincronizados' : `Não foi possível sincronizar: ${syncUltimoErro || 'tente novamente'}`);
+      atualizarUiSync();
+    });
+
+    const btnSair = view.querySelector('[data-sair]');
+    if (btnSair) btnSair.addEventListener('click', sairDaConta);
+
     const btnExportar = document.getElementById('btn-exportar');
     if (btnExportar) btnExportar.addEventListener('click', exportarBackupWeb);
 
@@ -1087,13 +1486,24 @@ window.addEventListener('hashchange', () => {
 });
 
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'visible') verificarLembretes();
+  if (document.visibilityState === 'visible') {
+    verificarLembretes();
+    if (auth && auth.token) sincronizar();
+  }
+});
+
+window.addEventListener('online', () => {
+  if (auth && auth.token) sincronizar();
 });
 
 render();
 
+if (auth && auth.token) setTimeout(() => { sincronizar(); }, 900);
 setTimeout(verificarLembretes, 1500);
 setInterval(verificarLembretes, 30000);
+setInterval(() => {
+  if (auth && auth.token && document.visibilityState === 'visible' && !syncEmAndamento) sincronizar();
+}, 20000);
 
 if ('serviceWorker' in navigator) {
   window.addEventListener('load', () => {

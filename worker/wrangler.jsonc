@@ -1,0 +1,19 @@
+{
+  "name": "contas-app-api",
+  "main": "src/index.js",
+  "compatibility_date": "2026-12-16",
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "contas-app-db",
+      "database_id": "979b6d68-15fe-420c-bd11-8e1f271ff6b2"
+    }
+  ],
+  "routes": [
+    {
+      "pattern": "contas.jackson-santin.dev.br/api/*",
+      "zone_name": "jackson-santin.dev.br"
+    }
+  ],
+  "observability": { "enabled": true }
+}
