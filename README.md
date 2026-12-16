@@ -57,19 +57,18 @@ wrangler.jsonc             configuração do Cloudflare Pages/Wrangler
 
 Cada push em `main` roda os testes e publica a pasta `site/` pelo workflow **Deploy web (GitHub Pages)**.
 
-### Cloudflare Pages (domínio próprio)
+### Cloudflare Pages
 
-Opção 1 — pelo painel (com o login da Cloudflare):
+O site também está publicado no Cloudflare Pages em **https://contas-app-web.pages.dev** (projeto `contas-app-web`, deploy direto da pasta `site/`, com os cabeçalhos de `site/_headers`).
 
-1. **Workers & Pages → Create → Pages → Connect to Git** e selecione `JacksonSantin/contas-app-web`.
-2. Deixe o comando de build vazio e use **Build output directory** = `site`.
-3. Depois do primeiro deploy, em **Custom domains**, adicione `contas.jackson-santin.dev.br` (o DNS é criado automaticamente se o domínio estiver na mesma conta Cloudflare).
+O domínio próprio `contas.jackson-santin.dev.br` está adicionado ao projeto; falta apenas o registro DNS `CNAME contas → contas-app-web.pages.dev` (com proxy da Cloudflare ativado) na zona `jackson-santin.dev.br`.
 
-Opção 2 — pela linha de comando, com o Wrangler autenticado (`npx wrangler login`):
+Para publicar uma atualização (com o Wrangler autenticado em `npx wrangler login`):
 
 ```bash
-npx wrangler pages project create contas-app-web --production-branch main
 npx wrangler pages deploy
 ```
+
+Para deploy automático a cada push, conecte o repositório em **Workers & Pages → contas-app-web → Settings → Builds & deployments**, sem comando de build e com **Build output directory** = `site`.
 
 O APK fica anexado na release **v1.1.0** deste repositório (link `releases/latest/download/ContasApp-release.apk`).
