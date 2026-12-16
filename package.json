@@ -1,0 +1,11 @@
+{
+  "name": "contas-app-web",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Minhas Contas — versão web (PWA) do app Android, com backup JSON compatível.",
+  "scripts": {
+    "test": "node --test tests/core.test.mjs",
+    "serve": "python3 -m http.server 8080 --directory site"
+  }
+}

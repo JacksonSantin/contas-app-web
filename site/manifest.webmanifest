@@ -1,0 +1,34 @@
+{
+  "name": "Minhas Contas",
+  "short_name": "Minhas Contas",
+  "description": "Controle de contas a pagar, parcelas, gráficos e lembretes. Dados salvos apenas no seu dispositivo. Também disponível como app Android (APK).",
+  "lang": "pt-BR",
+  "dir": "ltr",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#F6FAF8",
+  "theme_color": "#1B5E4B",
+  "categories": ["finance", "productivity", "utilities"],
+  "icons": [
+    {
+      "src": "icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "icons/icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}
