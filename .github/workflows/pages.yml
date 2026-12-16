@@ -35,6 +35,9 @@ jobs:
         with:
           path: site
 
+      - name: Aguardar artefato ficar disponível
+        run: sleep 6
+
       - name: Publicar no GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v4
