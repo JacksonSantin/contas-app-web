@@ -6,7 +6,7 @@ Backend de autenticação e sincronização entre o site/PWA e o app Android.
 - Banco D1: `contas-app-db` (`database_id: 979b6d68-15fe-420c-bd11-8e1f271ff6b2`)
 - Rota: `https://contas.jackson-santin.dev.br/api/*`
 - Autenticação: `Authorization: Bearer <token>` (sem cookies)
-- CORS: liberado (`*`) para o site (GitHub Pages, Cloudflare Pages e domínio próprio) e o app Android
+- CORS: liberado (`*`) para o site (Cloudflare Pages e domínio próprio) e o app Android
 
 ## Rotas
 

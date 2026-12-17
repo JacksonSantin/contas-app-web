@@ -4,12 +4,11 @@ Versão para navegador do app Android **Minhas Contas**: controle de contas a pa
 
 - **App web (domínio próprio):** https://contas.jackson-santin.dev.br/
 - **Cloudflare Pages:** https://contas-app-web.pages.dev
-- **GitHub Pages:** https://jacksonsantin.github.io/contas-app-web/
 - **API de login/sincronização:** https://contas.jackson-santin.dev.br/api
 - **Baixar o APK Android (v1.2.0):** https://github.com/JacksonSantin/contas-app-web/releases/latest/download/ContasApp-release.apk
 - O APK também está linkado dentro do próprio site (cabeçalho e aba **Ajustes**).
 
-> O código Android fica no repositório privado `JacksonSantin/contas-app`. Este repositório público existe porque o GitHub Pages no plano gratuito só funciona em repositórios públicos — assim o site fica público e o código Android continua privado. O site é estático (HTML/CSS/JS puros) e o backend de contas/sincronização é um Cloudflare Worker + D1 (pasta `worker/`).
+> O código Android fica no repositório privado `JacksonSantin/contas-app`. Este repositório público hospeda o site estático, o APK e o código do backend; o site é publicado pelo **Cloudflare Pages** conectado ao GitHub, no domínio próprio e no `pages.dev`. O site é estático (HTML/CSS/JS puros) e o backend de contas/sincronização é um Cloudflare Worker + D1 (pasta `worker/`).
 
 ## Recursos
 
@@ -92,27 +91,21 @@ worker/                    API de login/sincronização (Cloudflare Worker + D1)
 tests/core.test.mjs        testes de lógica, backup e cálculos
 tests/sync-merge.test.mjs  testes de mesclagem (primeira vinculação, 3 vias, pagamentos, colisões)
 wrangler.jsonc             configuração do Cloudflare Pages/Wrangler
-.github/workflows/pages.yml  deploy automático no GitHub Pages
+.github/workflows/tests.yml testes automáticos (npm test) a cada push/PR
 ```
 
 ## Publicação
 
-### GitHub Pages
+O site é publicado pelo **Cloudflare Pages** (projeto `contas-app-web`, conectado ao repositório do GitHub), em **https://contas-app-web.pages.dev** e no domínio próprio **https://contas.jackson-santin.dev.br/**.
 
-Cada push em `main` roda os testes (`npm test`) e publica a pasta `site/` pelo workflow **Deploy web (GitHub Pages)**.
+- O GitHub Pages não é mais usado; o workflow de deploy no Pages foi removido. O GitHub Actions roda apenas os testes (`npm test`) em `.github/workflows/tests.yml`.
+- O Cloudflare Pages usa a pasta `site/` como saída (sem comando de build) e aplica os cabeçalhos de `site/_headers`; cada push em `main` gera um novo deploy.
+- O domínio próprio `contas.jackson-santin.dev.br` está ativo e verificado no Cloudflare (registro DNS proxied apontando para o Pages), e a mesma zona hospeda a rota da API `/api/*` no Worker `contas-app-api`.
 
-### Cloudflare Pages
-
-O site também está publicado no Cloudflare Pages em **https://contas-app-web.pages.dev** (projeto `contas-app-web`, deploy direto da pasta `site/`, com os cabeçalhos de `site/_headers`).
-
-O domínio próprio **https://contas.jackson-santin.dev.br/** está ativo e verificado no Cloudflare (registro DNS proxied apontando para o Pages), e a mesma zona hospeda a rota da API `/api/*` no Worker `contas-app-api`.
-
-Para publicar uma atualização (com o Wrangler autenticado em `npx wrangler login`):
+Para publicar manualmente uma atualização (com o Wrangler autenticado em `npx wrangler login`):
 
 ```bash
 npx wrangler@4 pages deploy
 ```
-
-Para deploy automático a cada push, conecte o repositório em **Workers & Pages → contas-app-web → Settings → Builds & deployments**, sem comando de build e com **Build output directory** = `site`.
 
 O APK fica anexado na release **v1.2.0** deste repositório (link estável `releases/latest/download/ContasApp-release.apk`).
