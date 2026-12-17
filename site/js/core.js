@@ -453,6 +453,55 @@ export function calcularVisaoGeral(state) {
   };
 }
 
+export function normalizarNomeConta(nome) {
+  return String(nome ?? '').trim().replace(/\s+/g, ' ').toLowerCase();
+}
+
+/**
+ * Agrupa as parcelas de um mês pelo nome da conta (ex.: todas as compras da
+ * "Loja X" viram uma linha só com o total do mês). Ignora maiúsculas/minúsculas
+ * e espaços extras para juntar o mesmo estabelecimento.
+ */
+export function agruparContasDoMes(itens) {
+  const mapa = new Map();
+  for (const item of itens || []) {
+    const conta = item.conta;
+    const parcela = item.parcela;
+    const nome = String(conta?.nome ?? '').trim().replace(/\s+/g, ' ') || 'Sem nome';
+    const chave = normalizarNomeConta(nome);
+    let g = mapa.get(chave);
+    if (!g) {
+      g = {
+        nome,
+        total: 0,
+        pago: 0,
+        pendente: 0,
+        cor: conta?.cor ?? CORES[0],
+        categoria: conta?.categoria ?? 'Outros',
+        _ids: new Set(),
+        _idsPagas: new Set()
+      };
+      mapa.set(chave, g);
+    }
+    const valor = Number(parcela?.valor) || 0;
+    g.total += valor;
+    if (parcela?.pago) {
+      g.pago += valor;
+      g._idsPagas.add(conta?.id);
+    } else {
+      g.pendente += valor;
+    }
+    g._ids.add(conta?.id);
+  }
+  return [...mapa.values()]
+    .map(({ _ids, _idsPagas, ...g }) => ({
+      ...g,
+      qtdContas: _ids.size,
+      qtdPagas: _idsPagas.size
+    }))
+    .sort((a, b) => (b.total - a.total) || a.nome.localeCompare(b.nome, 'pt-BR', { sensitivity: 'base' }));
+}
+
 export function parcelasDaConta(state, contaId) {
   return state.parcelas
     .filter((p) => p.contaId === contaId)

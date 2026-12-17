@@ -5,7 +5,7 @@ Versão para navegador do app Android **Minhas Contas**: controle de contas a pa
 - **App web (domínio próprio):** https://contas.jackson-santin.dev.br/
 - **Cloudflare Pages:** https://contas-app-web.pages.dev
 - **API de login/sincronização:** https://contas.jackson-santin.dev.br/api
-- **Baixar o APK Android (v1.2.0):** https://github.com/JacksonSantin/contas-app-web/releases/latest/download/ContasApp-release.apk
+- **Baixar o APK Android (v1.2.1):** https://github.com/JacksonSantin/contas-app-web/releases/latest/download/ContasApp-release.apk
 - O APK também está linkado dentro do próprio site (cabeçalho e aba **Ajustes**).
 
 > O código Android fica no repositório privado `JacksonSantin/contas-app`. Este repositório público hospeda o site estático, o APK e o código do backend; o site é publicado pelo **Cloudflare Pages** conectado ao GitHub, no domínio próprio e no `pages.dev`. O site é estático (HTML/CSS/JS puros) e o backend de contas/sincronização é um Cloudflare Worker + D1 (pasta `worker/`).
@@ -14,7 +14,7 @@ Versão para navegador do app Android **Minhas Contas**: controle de contas a pa
 
 - **Início:** resumo do mês (total, pago, pendente, vencido, atrasadas de qualquer mês, total geral em aberto, anel de progresso), navegação entre meses e lista das contas do mês para marcar como paga.
 - **Contas:** cadastro/edição/exclusão de contas (única, parcelada ou mensal/recorrente), categorias com ícone, cor, data de vencimento, parcelas geradas automaticamente (respeitando meses mais curtos) e observação.
-- **Gráficos:** barras dos últimos 6 meses (pago x pendente), rosca por categoria, resumo do mês e visão geral de todas as contas.
+- **Gráficos:** resumo do mês em cartões (pago, pendente, vencido e atrasadas), barras dos últimos 6 meses (pago x pendente com média mensal), rosca por categoria com percentuais, **gastos por conta/estabelecimento no mês** (contas com o mesmo nome são somadas, ex.: todas as compras da "Loja X" aparecem juntas com o total do mês) e visão geral de todas as contas.
 - **Ajustes:** conta e sincronização, backup/restauração em JSON, lembretes por notificação do navegador, tema claro/escuro/sistema, instalação como PWA e link para baixar o APK.
 - **Conta e sincronização:** crie uma conta ou entre com e-mail e senha no site e no app Android usando **a mesma conta**. O que for cadastrado, editado, excluído ou marcado como pago em um aparelho aparece automaticamente no outro:
   - ao alterar dados no site, envia sozinho (com debounce) para a API;
@@ -108,4 +108,4 @@ Para publicar manualmente uma atualização (com o Wrangler autenticado em `npx 
 npx wrangler@4 pages deploy
 ```
 
-O APK fica anexado na release **v1.2.0** deste repositório (link estável `releases/latest/download/ContasApp-release.apk`).
+O APK fica anexado na release **v1.2.1** deste repositório (link estável `releases/latest/download/ContasApp-release.apk`).

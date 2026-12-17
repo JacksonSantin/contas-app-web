@@ -9,8 +9,8 @@ const API_URL = 'https://contas.jackson-santin.dev.br/api';
 const STORAGE_KEY = 'minhas-contas-web-v1';
 const AUTH_KEY = 'minhas-contas-web-auth-v1';
 const SYNC_META_KEY = 'minhas-contas-web-sync-v1';
-const APP_VERSION = '1.1.0';
-const APK_VERSION = '1.2.0';
+const APP_VERSION = '1.1.1';
+const APK_VERSION = '1.2.1';
 
 const TABS = [
   { rota: 'home', href: '#/home', titulo: 'Início', icone: 'home' },
@@ -925,15 +925,12 @@ function salvarFormulario() {
 
 // ---------- Gráficos ----------
 
-function kv(k, v) {
-  return `<div class="kv-row"><span class="k">${esc(k)}</span><span class="v">${esc(v)}</span></div>`;
-}
-
 function viewGraficos() {
   const resumo = core.calcularResumo(state, ui.mes);
   const geral = core.calcularVisaoGeral(state);
   const contas = new Map(state.contas.map((c) => [c.id, c]));
   const parcelas = state.parcelas.filter((p) => contas.has(p.contaId));
+  const mesNome = core.nomeMes(resumo.mes);
 
   const meses = [5, 4, 3, 2, 1, 0].map((i) => core.somarMeses(ui.mes, -i));
   const barras = meses.map((m) => {
@@ -957,21 +954,110 @@ function viewGraficos() {
     .map(([rotulo, valor], i) => ({ rotulo, valor, cor: core.corHex(core.CORES[i % core.CORES.length]) }));
 
   const fatiasHtml = fatias.length === 0
-    ? `<div class="muted small">Sem dados neste mês</div>`
+    ? `<div class="muted small">Nenhuma despesa neste mês.</div>`
     : fatias.map((f) => {
       const pct = resumo.total > 0 ? Math.trunc((f.valor / resumo.total) * 100) : 0;
       return `<div class="donut-legend-item">
         <span class="legend-dot" style="background:${f.cor}"></span>
-        <div><div class="donut-legend-name">${esc(f.rotulo)}</div><div class="donut-legend-sub">${core.formatarMoeda(f.valor)} • ${pct}%</div></div>
+        <div class="donut-legend-main">
+          <div class="donut-legend-row">
+            <span class="donut-legend-name">${esc(f.rotulo)}</span>
+            <span class="donut-legend-value">${core.formatarMoeda(f.valor)} <span class="donut-legend-pct">${pct}%</span></span>
+          </div>
+          <div class="legend-track"><span style="width:${pct}%;background:${f.cor}"></span></div>
+        </div>
       </div>`;
     }).join('');
 
-  return `<div class="stack" style="padding-top:4px">
-    <h1 style="font-size:24px;font-weight:750;letter-spacing:-.01em">Gráficos</h1>
+  const gruposConta = core.agruparContasDoMes(resumo.itens);
+  const gruposHtml = gruposConta.length === 0
+    ? `<div class="muted small">Nenhuma conta cadastrada para ${esc(mesNome)}.</div>`
+    : gruposConta.map((g) => {
+      const pct = resumo.total > 0 ? Math.trunc((g.total / resumo.total) * 100) : 0;
+      const pctPago = g.total > 0 ? (g.pago / g.total) * 100 : 0;
+      const qtdRotulo = `${g.qtdContas} ${g.qtdContas === 1 ? 'conta' : 'contas'}`;
+      let pagoRotulo;
+      if (g.qtdContas === 1) pagoRotulo = g.qtdPagas === 1 ? 'paga' : 'em aberto';
+      else if (g.qtdPagas === 0) pagoRotulo = 'nenhuma paga';
+      else if (g.qtdPagas === g.qtdContas) pagoRotulo = 'todas pagas';
+      else pagoRotulo = `${g.qtdPagas} pagas`;
+      return `<div class="account-group-row">
+        <div class="bolinha account-group-icon" style="background:${core.corHex(g.cor)}">${icon(iconeCategoria(g.categoria), 20)}</div>
+        <div class="account-group-main">
+          <div class="account-group-top">
+            <div class="account-group-name">${esc(g.nome)}</div>
+            <div class="account-group-total">${core.formatarMoeda(g.total)}</div>
+          </div>
+          <div class="account-group-meta">
+            <span>${qtdRotulo} • ${pagoRotulo}</span>
+            <span>${pct}% do mês</span>
+          </div>
+          <div class="account-group-bar" title="${esc(core.formatarMoeda(g.pago))} pago • ${esc(core.formatarMoeda(g.pendente))} em aberto">
+            <span style="width:${pctPago.toFixed(1)}%"></span>
+          </div>
+        </div>
+      </div>`;
+    }).join('');
 
-    <section class="card">
-      <div class="chart-card-title">Últimos 6 meses</div>
-      <div class="chart-card-sub">Média mensal: ${core.formatarMoeda(media)}</div>
+  const pctPago = Math.trunc(resumo.progresso * 100);
+  const pctPend = resumo.total > 0 ? Math.trunc((resumo.pendente / resumo.total) * 100) : 0;
+  const geralPct = Math.trunc(geral.progresso * 100);
+  const qtdItens = resumo.itens.length;
+  const qtdPagas = resumo.qtdPagas;
+  const atrasoTexto = resumo.atrasadasQtd === 0
+    ? 'Nada em atraso 🎉'
+    : `${resumo.atrasadasQtd} ${resumo.atrasadasQtd === 1 ? 'parcela' : 'parcelas'} em atraso • todos os meses`;
+
+  return `<div class="stack graficos-page" style="padding-top:4px">
+    <header class="graficos-head">
+      <div class="eyebrow">Resumo financeiro</div>
+      <div class="page-head-row">
+        <h1 class="page-title">Gráficos</h1>
+        <span class="month-badge">${icon('today', 16)} ${esc(mesNome)}</span>
+      </div>
+      <p class="page-sub">Acompanhe seus gastos por período, categoria e conta em <strong>${esc(mesNome)}</strong>.</p>
+    </header>
+
+    <section class="card summary-card">
+      <div class="summary-head">
+        <div>
+          <div class="summary-eyebrow">Resumo de ${esc(mesNome)}</div>
+          <div class="summary-total">${core.formatarMoeda(resumo.total)}</div>
+          <div class="summary-sub">${qtdItens} ${qtdItens === 1 ? 'conta' : 'contas'} no mês • ${qtdPagas} ${qtdPagas === 1 ? 'paga' : 'pagas'}</div>
+        </div>
+        <div class="summary-ring">${anelProgresso(resumo.progresso, `${pctPago}%`)}</div>
+      </div>
+      <div class="summary-metrics">
+        <div class="metric-tile pago">
+          <div class="tile-label">Pago</div>
+          <div class="tile-value">${core.formatarMoeda(resumo.pago)}</div>
+          <div class="tile-sub">${pctPago}% do total do mês</div>
+        </div>
+        <div class="metric-tile pendente">
+          <div class="tile-label">Pendente</div>
+          <div class="tile-value">${core.formatarMoeda(resumo.pendente)}</div>
+          <div class="tile-sub">${pctPend}% do total do mês</div>
+        </div>
+        <div class="metric-tile vencido">
+          <div class="tile-label">Vencido no mês</div>
+          <div class="tile-value">${core.formatarMoeda(resumo.vencido)}</div>
+          <div class="tile-sub">ainda não pago após o vencimento</div>
+        </div>
+        <div class="metric-tile atraso">
+          <div class="tile-label">Atrasadas</div>
+          <div class="tile-value">${core.formatarMoeda(resumo.atrasadasValor)}</div>
+          <div class="tile-sub">${atrasoTexto}</div>
+        </div>
+      </div>
+    </section>
+
+    <section class="card chart-card">
+      <div class="chart-card-head">
+        <div>
+          <div class="chart-card-title">Últimos 6 meses</div>
+          <div class="chart-card-sub">Média mensal: ${core.formatarMoeda(media)} • valores pagos e pendentes em cada mês</div>
+        </div>
+      </div>
       ${graficoBarras(barras)}
       <div class="legend-row">
         <span class="legend-item"><span class="legend-dot" style="background:var(--primary)"></span> Pago</span>
@@ -979,38 +1065,82 @@ function viewGraficos() {
       </div>
     </section>
 
-    <section class="card">
-      <div class="chart-card-title">Por categoria • ${core.nomeMes(resumo.mes)}</div>
+    <section class="card chart-card">
+      <div class="chart-card-head">
+        <div>
+          <div class="chart-card-title">Gastos por categoria</div>
+          <div class="chart-card-sub">Participação de cada categoria no total de ${esc(mesNome)}</div>
+        </div>
+        <span class="chart-month-tag">${esc(mesNome)}</span>
+      </div>
       <div class="donut-row">
-        <div class="donut-wrap">${graficoRosca(fatias, `${fatias.length} cat.`)}</div>
+        <div class="donut-wrap">${graficoRosca(fatias, `${fatias.length} ${fatias.length === 1 ? 'categoria' : 'categorias'}`)}</div>
         <div class="donut-legend">${fatiasHtml}</div>
       </div>
     </section>
 
-    <section class="card">
-      <div class="chart-card-title" style="margin-bottom:8px">Resumo de ${core.nomeMes(resumo.mes)}</div>
-      ${kv('Total de contas', String(resumo.itens.length))}
-      ${kv('Valor total', core.formatarMoeda(resumo.total))}
-      ${kv('Pago', core.formatarMoeda(resumo.pago))}
-      ${kv('Pendente', core.formatarMoeda(resumo.pendente))}
-      ${kv('Vencido', core.formatarMoeda(resumo.vencido))}
-      ${kv('Atrasadas (todos os meses)', core.formatarMoeda(resumo.atrasadasValor))}
-      ${kv('Progresso', `${Math.trunc(resumo.progresso * 100)}%`)}
+    <section class="card chart-card accounts-card">
+      <div class="chart-card-head">
+        <div>
+          <div class="chart-card-title">Gastos por conta</div>
+          <div class="chart-card-sub">Total de cada conta em ${esc(mesNome)}, somando contas com o mesmo nome (ex.: compras na mesma loja).</div>
+        </div>
+        <span class="chart-month-tag">${gruposConta.length} ${gruposConta.length === 1 ? 'grupo' : 'grupos'}</span>
+      </div>
+      <div class="account-group-list">${gruposHtml}</div>
     </section>
 
-    <section class="card">
-      <div class="chart-card-title">Visão geral • todas as contas</div>
-      <div class="chart-card-sub" style="margin-bottom:8px">Soma de todas as parcelas das contas únicas e parceladas</div>
-      ${kv('Valor total contratado', core.formatarMoeda(geral.dividaTotal))}
-      ${kv('Já pago', core.formatarMoeda(geral.dividaPaga))}
-      ${kv('Falta pagar', core.formatarMoeda(geral.dividaRestante))}
-      ${kv('Parcelas', `${geral.dividaParcelasPagas}/${geral.dividaParcelasTotal} pagas`)}
-      ${kv('Quitado', `${Math.trunc(geral.progresso * 100)}%`)}
-      ${geral.qtdContasMensais > 0 ? `<div class="kv-sep"></div>
-        ${kv('Contas mensais', `${geral.qtdContasMensais} • ${core.formatarMoeda(geral.mensalPorMes)}/mês`)}
-        ${kv('Mensais em aberto até hoje', core.formatarMoeda(geral.mensalEmAbertoAteHoje))}` : ''}
-      <div class="kv-sep"></div>
-      ${kv('Total em aberto hoje', core.formatarMoeda(geral.totalEmAberto))}
+    <section class="card overview-card">
+      <div class="card-head">
+        <div class="summary-icon">${icon('wallet', 20)}</div>
+        <div>
+          <div class="chart-card-title">Visão geral • todas as contas</div>
+          <div class="chart-card-sub">Soma das parcelas das contas únicas e parceladas cadastradas</div>
+        </div>
+      </div>
+      <div class="overview-hero">
+        <div class="summary-caption">Falta pagar</div>
+        <div class="big-primary">${core.formatarMoeda(geral.dividaRestante)}</div>
+        <div class="overview-sub">de ${core.formatarMoeda(geral.dividaTotal)} em ${geral.dividaParcelasTotal} ${geral.dividaParcelasTotal === 1 ? 'parcela' : 'parcelas'} • ${geral.qtdContasDivida} ${geral.qtdContasDivida === 1 ? 'conta' : 'contas'}</div>
+        <div class="progress"><span style="width:${(geral.progresso * 100).toFixed(1)}%"></span></div>
+        <div class="progress-label">${geralPct}% quitado • já pago ${core.formatarMoeda(geral.dividaPaga)}</div>
+      </div>
+      <div class="summary-metrics">
+        <div class="metric-tile">
+          <div class="tile-label">Valor total contratado</div>
+          <div class="tile-value">${core.formatarMoeda(geral.dividaTotal)}</div>
+        </div>
+        <div class="metric-tile">
+          <div class="tile-label">Já pago</div>
+          <div class="tile-value">${core.formatarMoeda(geral.dividaPaga)}</div>
+        </div>
+        <div class="metric-tile">
+          <div class="tile-label">Parcelas pagas</div>
+          <div class="tile-value">${geral.dividaParcelasPagas} de ${geral.dividaParcelasTotal}</div>
+        </div>
+        <div class="metric-tile">
+          <div class="tile-label">Quitado</div>
+          <div class="tile-value">${geralPct}%</div>
+        </div>
+      </div>
+      ${geral.qtdContasMensais > 0 ? `<div class="overview-monthly">
+        <div class="overview-block-title">Contas mensais</div>
+        <div class="overview-line">
+          <span>${geral.qtdContasMensais} ${geral.qtdContasMensais === 1 ? 'conta recorrente' : 'contas recorrentes'}</span>
+          <strong>${core.formatarMoeda(geral.mensalPorMes)}/mês</strong>
+        </div>
+        <div class="overview-line">
+          <span>Mensais em aberto até hoje</span>
+          <strong>${core.formatarMoeda(geral.mensalEmAbertoAteHoje)}</strong>
+        </div>
+      </div>` : ''}
+      <div class="overview-open">
+        <div>
+          <div class="overview-open-label">Total em aberto hoje</div>
+          <div class="overview-open-sub">Dívidas em aberto + mensais já vencidas</div>
+        </div>
+        <div class="overview-open-value">${core.formatarMoeda(geral.totalEmAberto)}</div>
+      </div>
     </section>
   </div>`;
 }

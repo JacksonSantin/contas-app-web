@@ -571,6 +571,59 @@ describe('cálculos (ContasViewModel)', () => {
 
 // ---------- lembretes ----------
 
+describe('agrupamento dos gráficos por conta/estabelecimento', () => {
+  const item = (id, nome, valor, pago, extra = {}) => ({
+    conta: {
+      id,
+      nome,
+      categoria: extra.categoria ?? 'Outros',
+      cor: extra.cor ?? core.CORES[(id - 1) % core.CORES.length]
+    },
+    parcela: { id: id * 10, contaId: id, valor, pago }
+  });
+
+  test('junta contas com o mesmo nome ignorando caixa e espaços', () => {
+    assert.equal(core.normalizarNomeConta('  Loja   X  '), 'loja x');
+    const g = core.agruparContasDoMes([
+      item(1, 'Loja X', 100, true, { cor: core.CORES[0], categoria: 'Lazer' }),
+      item(2, '  loja   x ', 50, false, { cor: core.CORES[1] }),
+      item(3, 'Padaria', 40, false),
+      item(4, 'LOJA X', 25, true),
+      item(5, 'Loja X', 75, false)
+    ]);
+
+    assert.deepEqual(g.map((x) => x.nome), ['Loja X', 'Padaria']);
+    const loja = g[0];
+    assert.equal(loja.total, 250);
+    assert.equal(loja.pago, 125);
+    assert.equal(loja.pendente, 125);
+    assert.equal(loja.qtdContas, 4);
+    assert.equal(loja.qtdPagas, 2);
+    assert.equal(loja.cor, core.CORES[0]);
+    assert.equal(loja.categoria, 'Lazer');
+    assert.equal(g[1].total, 40);
+    assert.equal(g[1].qtdContas, 1);
+    assert.equal(g[1].qtdPagas, 0);
+  });
+
+  test('desempata por nome e trata conta sem nome', () => {
+    const g = core.agruparContasDoMes([
+      item(1, 'Zebra', 50, false),
+      item(2, '   ', 10, false),
+      item(3, 'Abacaxi', 50, false),
+      item(4, 'Sem nome', 5, true)
+    ]);
+    assert.deepEqual(g.map((x) => x.nome), ['Abacaxi', 'Zebra', 'Sem nome']);
+    const semNome = g[2];
+    assert.equal(semNome.total, 15);
+    assert.equal(semNome.pago, 5);
+    assert.equal(semNome.pendente, 10);
+    assert.equal(semNome.qtdContas, 2);
+    assert.equal(semNome.qtdPagas, 1);
+    assert.deepEqual(core.agruparContasDoMes([]), []);
+  });
+});
+
 describe('lembretes (LembreteWorker)', () => {
   const hoje = core.hojeEpochDay();
 
